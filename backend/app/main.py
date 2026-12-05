@@ -1,14 +1,12 @@
 import logging
-from collections.abc import AsyncIterator
-
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from .config import get_settings
 from .routing import assign_reps
-from .supabase import AuthError, ReviewRepository, SupabaseRepository
+from .supabase import AuthError, ReviewRepository, get_repository
+from .api import patients, exercises
 
 logger = logging.getLogger("physio.review")
 
@@ -17,14 +15,13 @@ app = FastAPI(title="Physio tele-review service")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
-
-async def get_repository() -> AsyncIterator[ReviewRepository]:
-    async with httpx.AsyncClient(timeout=10) as client:
-        yield SupabaseRepository(get_settings(), client)
+# Include API routers
+app.include_router(patients.router)
+app.include_router(exercises.router)
 
 
 class RouteRequest(BaseModel):
@@ -51,7 +48,7 @@ async def route_reviews(
     authorization: str = Header(default=""),
     repo: ReviewRepository = Depends(get_repository),
 ) -> RouteResponse:
-    """Assigns a session's flagged reps to the least-busy physiotherapists."""
+    """Assigns a session's flagged reps to the patient's selected physiotherapist, or least-busy physiotherapist."""
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="Missing bearer token")
@@ -67,6 +64,24 @@ async def route_reviews(
         raise HTTPException(status_code=403, detail="Not your session")
 
     rep_ids = await repo.unassigned_flagged_reps(body.session_id)
+    if not rep_ids:
+        return RouteResponse(assigned=[])
+
+    # If the patient has a selected physiotherapist, assign directly to them
+    selected_physio = None
+    if hasattr(repo, "get_patient_assigned_physio"):
+        try:
+            selected_physio = await repo.get_patient_assigned_physio(owner)
+        except Exception as exc:
+            logger.warning("Could not query patient assignment: %s", exc)
+
+    if selected_physio:
+        for r_id in rep_ids:
+            await repo.assign(r_id, selected_physio)
+            logger.info("Rep %s assigned to patient's selected physio %s", r_id, selected_physio)
+        return RouteResponse(assigned=[AssignmentOut(rep_id=r_id, physio_id=selected_physio) for r_id in rep_ids])
+
+    # Fallback to least-busy physiotherapist if no assigned physio
     physios = await repo.physio_ids() if rep_ids else []
     pending = await repo.pending_counts() if physios else {}
     assignments = assign_reps(rep_ids, physios, pending)

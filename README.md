@@ -2,7 +2,7 @@
 
 Design Thinking Project - **camera-based home physiotherapy assistant with tele-review**.
 
-The patient exercises in front of a phone or laptop camera. MediaPipe Pose runs in the browser (the video never leaves the device), the app measures joint angles, counts reps and gives feedback straight after every rep. Each rep gets a confidence score; reps below the threshold (default 60%) are flagged and sent, as landmark + angle data only, to a physiotherapist's review queue. The physiotherapist watches a skeleton replay with an angle graph, marks the rep correct or incorrect and can leave a comment, which the patient sees in their history.
+The patient exercises in front of a phone or laptop camera. MediaPipe Pose runs in the browser, the app measures joint angles, counts reps and gives feedback straight after every rep. Patients choose a registered physiotherapist during signup. Each completed session appears in that physiotherapist's dashboard with an AI form-score percentage and, if the patient recorded it, a private session video. Reps below the confidence threshold (default 60%) are assigned to that same physiotherapist for manual review. The physiotherapist watches a skeleton replay with an angle graph, marks the rep correct or incorrect and can leave a comment, which the patient sees in their history.
 
 The first exercise is the **bicep curl**.
 
@@ -62,7 +62,7 @@ VITE_SUPABASE_ANON_KEY=<anon / publishable key>
 VITE_API_URL=http://localhost:8000   # optional, see below
 ```
 
-New sign-ups are always patients. Make someone a physiotherapist in the SQL editor:
+New users choose Patient or Physiotherapist during registration. Physiotherapists provide qualification, specialization, and experience; patients select one registered physiotherapist from the directory during signup. Apply every SQL migration in order, including `20261024000001_selected_physiotherapist_workflow.sql`, before testing this flow. Existing test users created before the assignment migration will not automatically have a selected physiotherapist; create a fresh patient test account or insert an assignment for existing accounts. To manually promote a test account:
 
 ```sql
 update public.profiles set role = 'physio' where email = 'physio@example.com';
@@ -81,7 +81,7 @@ set -a && source .env && set +a
 uvicorn app.main:app --reload --port 8000
 ```
 
-After a set is saved, the frontend calls `POST /api/reviews/route`, which checks the patient's Supabase token and assigns each flagged rep to the least-busy physiotherapist. Without the service, flagged reps stay unassigned and show up in every physiotherapist's queue.
+After a set is saved, the database assigns flagged reps to the patient's selected physiotherapist. The optional FastAPI routing service only processes unassigned flagged reps, so it will not override a patient's selected physiotherapist. The physiotherapist dashboard lists assigned patient sessions and their AI form score; the review queue contains that physiotherapist's flagged reps.
 
 ### Tests and checks
 

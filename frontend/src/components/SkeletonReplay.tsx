@@ -8,9 +8,10 @@ interface Props {
   side: Side
   aspect: number
   onTimeChange?: (ms: number) => void
+  angleLabel?: string
 }
 
-export default function SkeletonReplay({ frames, side, aspect, onTimeChange }: Props) {
+export default function SkeletonReplay({ frames, side, aspect, onTimeChange, angleLabel }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [index, setIndex] = useState(0)
   const [playing, setPlaying] = useState(true)
@@ -30,13 +31,20 @@ export default function SkeletonReplay({ frames, side, aspect, onTimeChange }: P
       ctx.font = '16px sans-serif'
       ctx.fillText('No pose detected in this frame', 16, 28)
     }
-    if (frame.elbowAngle !== null) {
+
+    const angleVal =
+      frame.primaryAngle !== undefined && frame.primaryAngle !== null
+        ? frame.primaryAngle
+        : frame.elbowAngle
+    if (angleVal !== null) {
       ctx.fillStyle = '#f59e0b'
       ctx.font = 'bold 20px sans-serif'
-      ctx.fillText(`Elbow ${Math.round(frame.elbowAngle)}°`, 16, canvas.height - 16)
+      const isRatio = angleVal <= 1 && angleVal >= 0 && (angleLabel?.toLowerCase().includes('ratio') ?? false)
+      const formatted = isRatio ? `${Math.round(angleVal * 100)}%` : `${Math.round(angleVal)}°`
+      ctx.fillText(`${angleLabel || 'Angle'} ${formatted}`, 16, canvas.height - 16)
     }
     onTimeChange?.(frame.t)
-  }, [frame, side, onTimeChange])
+  }, [frame, side, onTimeChange, angleLabel])
 
   useEffect(() => {
     if (!playing || frames.length < 2) return

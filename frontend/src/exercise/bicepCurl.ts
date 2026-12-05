@@ -44,6 +44,8 @@ export type AnalyzerState = 'ready' | 'curling' | 'returning'
 export interface FrameUpdate {
   elbowAngle: number | null
   shoulderAngle: number | null
+  primaryAngle: number | null
+  secondaryAngle: number | null
   state: AnalyzerState
   tracked: boolean
   rep?: RepResult
@@ -74,6 +76,7 @@ interface ActiveRep {
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
 export class BicepCurlAnalyzer {
+  readonly exerciseId = 'bicep_curl'
   readonly side: Side
   readonly rules: BicepCurlRules
   confidenceThreshold: number
@@ -97,6 +100,49 @@ export class BicepCurlAnalyzer {
     this.aspect = aspect
   }
 
+  reset() {
+    this.state = 'ready'
+    this.rep = null
+    this.repCount = 0
+  }
+
+  getPrimaryAngleName(): string {
+    return 'Elbow angle'
+  }
+
+  getSecondaryAngleName(): string | null {
+    return 'Upper-arm swing'
+  }
+
+  getThresholds(): { value: number; label: string }[] {
+    return [
+      { value: this.rules.extendedAngle, label: `straight ${this.rules.extendedAngle}°` },
+      { value: this.rules.curledAngle, label: `curled ${this.rules.curledAngle}°` },
+      { value: this.rules.maxShoulderSwing, label: `max swing ${this.rules.maxShoulderSwing}°` },
+    ]
+  }
+
+  getCurrentNotice(state: string, primaryAngle: number | null): string {
+    if (primaryAngle === null) return ''
+    const deg = Math.round(primaryAngle)
+    if (state === 'ready') {
+      return deg < 125
+        ? `📍 Ready: Bend elbow to start (current: ${deg}°)`
+        : `📍 Arm straight - curl to start (current: ${deg}°)`
+    }
+    if (state === 'curling') {
+      if (deg > 100) return `⬆️ Curling up... (current: ${deg}°)`
+      if (deg > 80) return `⬆️ Almost there... (current: ${deg}°)`
+      return `⬇️ Now straighten back down (current: ${deg}°)`
+    }
+    if (state === 'returning') {
+      if (deg < 125) return `⬇️ Straightening... (current: ${deg}°)`
+      if (deg < 130) return `⬇️ Almost straight... (current: ${deg}°)`
+      return `✓ Straight! Rep counting... (current: ${deg}°)`
+    }
+    return ''
+  }
+
   /** Feed one pose result. `landmarks` is null when no person was detected. */
   update(landmarks: Landmark[] | null, timestamp: number): FrameUpdate {
     const idx = POSE[this.side]
@@ -112,7 +158,13 @@ export class BicepCurlAnalyzer {
       }
     }
 
-    const base = { elbowAngle, shoulderAngle, tracked }
+    const base = {
+      elbowAngle,
+      shoulderAngle,
+      primaryAngle: elbowAngle,
+      secondaryAngle: shoulderAngle,
+      tracked,
+    }
 
     if (this.rep) {
       this.rep.total += 1
@@ -120,6 +172,8 @@ export class BicepCurlAnalyzer {
         t: Math.round(timestamp - this.rep.startedAt),
         elbowAngle: elbowAngle === null ? null : Math.round(elbowAngle * 10) / 10,
         shoulderAngle: shoulderAngle === null ? null : Math.round(shoulderAngle * 10) / 10,
+        primaryAngle: elbowAngle === null ? null : Math.round(elbowAngle * 10) / 10,
+        secondaryAngle: shoulderAngle === null ? null : Math.round(shoulderAngle * 10) / 10,
         landmarks: landmarks ? compactLandmarks(landmarks) : null,
       })
     }
@@ -191,7 +245,16 @@ export class BicepCurlAnalyzer {
   private startRep(t: number, landmarks: Landmark[], elbow: number, shoulder: number | null, visibility: number) {
     this.rep = {
       startedAt: t,
-      frames: [{ t: 0, elbowAngle: Math.round(elbow * 10) / 10, shoulderAngle: shoulder === null ? null : Math.round(shoulder * 10) / 10, landmarks: compactLandmarks(landmarks) }],
+      frames: [
+        {
+          t: 0,
+          elbowAngle: Math.round(elbow * 10) / 10,
+          shoulderAngle: shoulder === null ? null : Math.round(shoulder * 10) / 10,
+          primaryAngle: Math.round(elbow * 10) / 10,
+          secondaryAngle: shoulder === null ? null : Math.round(shoulder * 10) / 10,
+          landmarks: compactLandmarks(landmarks),
+        },
+      ],
       tracked: 0,
       total: 1,
       visibilitySum: 0,
@@ -274,6 +337,10 @@ export class BicepCurlAnalyzer {
         minElbowAngle: round1(rep.minElbow),
         maxElbowAngle: round1(rep.maxElbowAfter),
         maxShoulderAngle: rep.maxShoulder === null ? null : round1(rep.maxShoulder),
+        primaryMinAngle: round1(rep.minElbow),
+        primaryMaxAngle: round1(rep.maxElbowAfter),
+        secondaryMaxAngle: rep.maxShoulder === null ? null : round1(rep.maxShoulder),
+        exerciseId: 'bicep_curl',
         durationMs: Math.round(durationMs),
         visibility: round3(visibility),
         trackedFraction: round3(trackedFraction),
@@ -288,7 +355,7 @@ export class BicepCurlAnalyzer {
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round3 = (n: number) => Math.round(n * 1000) / 1000
 
-function secondDifference(series: number[]): number {
+export function secondDifference(series: number[]): number {
   if (series.length < 3) return 0
   let sum = 0
   for (let i = 2; i < series.length; i++) {

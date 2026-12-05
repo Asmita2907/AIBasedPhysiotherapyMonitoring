@@ -24,6 +24,8 @@ export interface RepFrame {
   elbowAngle: number | null
   shoulderAngle: number | null
   landmarks: CompactLandmark[] | null
+  primaryAngle?: number | null
+  secondaryAngle?: number | null
 }
 
 export interface RepMetrics {
@@ -36,6 +38,11 @@ export interface RepMetrics {
   jitter: number
   /** Frame width / height, needed to replay the skeleton undistorted. */
   aspect: number
+  primaryMinAngle?: number
+  primaryMaxAngle?: number
+  secondaryMinAngle?: number | null
+  secondaryMaxAngle?: number | null
+  exerciseId?: string
 }
 
 export interface RepResult {
